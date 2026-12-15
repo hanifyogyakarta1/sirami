@@ -5,10 +5,7 @@ import { createClient as adminClient } from "@supabase/supabase-js";
 
 export async function POST(req: Request) {
   try {
-    // ======================================
-    // 1. AUTENTIKASI PENGGUNA
-    // ======================================
-
+    // 1. AUTENTIKASI
     const supabase = createClient();
 
     const {
@@ -23,46 +20,27 @@ export async function POST(req: Request) {
       );
     }
 
-    // ======================================
-    // 2. BACA PERINTAH
-    // ======================================
-
+    // 2. BACA DAN VALIDASI PERINTAH
     const b = await req.json();
 
-    if (
-      !b ||
-      typeof b !== "object" ||
-      Array.isArray(b)
-    ) {
+    if (!b || typeof b !== "object" || Array.isArray(b)) {
       return NextResponse.json(
         { error: "Format perintah tidak valid" },
         { status: 400 }
       );
     }
 
-    const allowed = [
-      "mode",
-      "pump_on",
-      "lamp_on"
-    ];
+    const allowed = ["mode", "pump_on", "lamp_on"];
 
-    if (!Object.keys(b).every(k => allowed.includes(k))) {
+    if (
+      Object.keys(b).length === 0 ||
+      !Object.keys(b).every(k => allowed.includes(k))
+    ) {
       return NextResponse.json(
-        { error: "Parameter tidak dikenal" },
+        { error: "Perintah tidak valid" },
         { status: 400 }
       );
     }
-
-    if (Object.keys(b).length === 0) {
-      return NextResponse.json(
-        { error: "Tidak ada pengaturan yang dikirim" },
-        { status: 400 }
-      );
-    }
-
-    // ======================================
-    // 3. VALIDASI MODE
-    // ======================================
 
     if (
       b.mode !== undefined &&
@@ -74,34 +52,25 @@ export async function POST(req: Request) {
       );
     }
 
-    // ======================================
-    // 4. VALIDASI STATUS RELAY
-    // ======================================
-
     for (const k of ["pump_on", "lamp_on"]) {
-      if (
-        b[k] !== undefined &&
-        typeof b[k] !== "boolean"
-      ) {
+      if (b[k] !== undefined && typeof b[k] !== "boolean") {
         return NextResponse.json(
-          { error: `Parameter ${k} harus boolean` },
+          { error: `${k} harus bernilai boolean` },
           { status: 400 }
         );
       }
     }
 
-    // ======================================
-    // 6. SIMPAN KE SUPABASE
-    // ======================================
-
+    // 3. KONEKSI DATABASE ADMIN
     const db = adminClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.SUPABASE_SERVICE_ROLE_KEY!
     );
 
-    const { data: old, error: readError } = await db
+    // 4. BACA MODE SAAT INI
+    const { data: current, error: readError } = await db
       .from("device_state")
-      .select("*")
+      .select("mode")
       .eq("device_id", "sirami-01")
       .maybeSingle();
 
@@ -112,31 +81,48 @@ export async function POST(req: Request) {
       );
     }
 
-    // Gabungkan pengaturan lama dengan pengaturan baru.
-    const patch: any = {
-      ...(old || {}),
-      ...b,
-      device_id: "sirami-01",
+    // 5. SIAPKAN PERUBAHAN SAJA
+    const patch: {
+      mode?: string;
+      pump_on?: boolean;
+      lamp_on?: boolean;
+      updated_at: string;
+    } = {
       updated_at: new Date().toISOString()
     };
 
-    // ======================================
-    // 7. PERPINDAHAN MODE
-    // ======================================
-
-    if (b.mode === "AUTO") {
-      patch.pump_on = false;
+    if (b.mode !== undefined) {
+      patch.mode = b.mode;
     }
 
-    // ======================================
-    // 8. SIMPAN DATA
-    // ======================================
+    if (b.lamp_on !== undefined) {
+      patch.lamp_on = b.lamp_on;
+    }
 
-    const { error } = await db
+    // 6. ATURAN POMPA
+    if (b.mode === "AUTO") {
+      // Saat masuk AUTO, pompa diserahkan ke sensor.
+      patch.pump_on = false;
+    } else if (b.pump_on !== undefined) {
+      const activeMode = b.mode ?? current?.mode ?? "MANUAL";
+
+      if (activeMode !== "MANUAL") {
+        return NextResponse.json(
+          { error: "Pompa manual hanya dapat dikendalikan dalam mode MANUAL" },
+          { status: 400 }
+        );
+      }
+
+      patch.pump_on = b.pump_on;
+    }
+
+    // 7. PERBARUI KOLOM YANG DIPERINTAHKAN SAJA
+    const { data, error } = await db
       .from("device_state")
-      .upsert(patch, {
-        onConflict: "device_id"
-      });
+      .update(patch)
+      .eq("device_id", "sirami-01")
+      .select("device_id, mode, pump_on, lamp_on")
+      .maybeSingle();
 
     if (error) {
       return NextResponse.json(
@@ -145,9 +131,17 @@ export async function POST(req: Request) {
       );
     }
 
+    if (!data) {
+      return NextResponse.json(
+        { error: "Data perangkat sirami-01 belum tersedia di database" },
+        { status: 404 }
+      );
+    }
+
     return NextResponse.json({
       ok: true,
-      message: "Pengaturan berhasil disimpan"
+      message: "Pengaturan berhasil disimpan",
+      state: data
     });
 
   } catch (error) {
