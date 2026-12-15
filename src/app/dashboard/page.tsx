@@ -492,8 +492,8 @@ export default function Dashboard() {
               <span className="description-pulse" />
 
               {s.mode === "AUTO"
-                ? "ESP32 mengatur pompa secara otomatis berdasarkan kelembapan tanah."
-                : "Kamu memegang kendali. Aktifkan atau matikan perangkat secara manual."}
+                ? "Sensor mengatur pompa otomatis. Lampu tetap dapat dikendalikan dari website."
+                : "Pompa dan lampu dapat dikendalikan langsung dari tombol website."}
 
             </div>
 
@@ -597,7 +597,7 @@ export default function Dashboard() {
                 className={`toggle-control ${
                   s.lamp_on ? "toggle-on" : ""
                 }`}
-                disabled={busy || s.mode !== "MANUAL"}
+                disabled={busy}
                 onClick={() =>
                   cmd({ lamp_on: !s.lamp_on })
                 }
@@ -613,10 +613,10 @@ export default function Dashboard() {
 
             </div>
 
-            {s.mode !== "MANUAL" && (
+            {s.mode === "AUTO" && (
               <div className="locked-note">
                 <span>✳</span>
-                Switch to MANUAL mode to control devices.
+                Pompa dikendalikan sensor. Lampu tetap dapat dikontrol dari website.
               </div>
             )}
 

@@ -84,26 +84,49 @@ export async function POST(r: Request) {
       );
     }
 
-    // Jangan mengubah mode, pump_on, atau lamp_on di sini.
-    const { error } = await db()
+    // PENTING: gunakan UPDATE, bukan UPSERT.
+    // Telemetri tidak boleh menimpa mode atau perintah relay.
+    const { data: updated, error } = await db()
       .from("device_state")
-      .upsert(
-        {
-          device_id: "sirami-01",
-          soil_adc: soilAdc,
-          moisture_percent: moisture,
-          updated_at: new Date().toISOString()
-        },
-        {
-          onConflict: "device_id"
-        }
-      );
+      .update({
+        soil_adc: soilAdc,
+        moisture_percent: moisture,
+        updated_at: new Date().toISOString()
+      })
+      .eq("device_id", "sirami-01")
+      .select("device_id")
+      .maybeSingle();
 
     if (error) {
       return NextResponse.json(
         { error: error.message },
         { status: 500 }
       );
+    }
+
+    // Jika baris perangkat belum ada, buat sekali dengan nilai awal.
+    // Setelah itu pengiriman sensor hanya menggunakan UPDATE.
+    if (!updated) {
+      const { error: insertError } = await db()
+        .from("device_state")
+        .insert({
+          device_id: "sirami-01",
+          mode: "AUTO",
+          pump_on: false,
+          lamp_on: false,
+          threshold_on: 30,
+          threshold_off: 60,
+          soil_adc: soilAdc,
+          moisture_percent: moisture,
+          updated_at: new Date().toISOString()
+        });
+
+      if (insertError) {
+        return NextResponse.json(
+          { error: insertError.message },
+          { status: 500 }
+        );
+      }
     }
 
     return NextResponse.json({

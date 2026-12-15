@@ -25,14 +25,12 @@
   2. Sensor dibaca pada kedua mode
   3. Data sensor dikirim ke website
   4. AUTO mengendalikan pompa berdasarkan sensor
-  5. Lampu OFF dalam mode AUTO
-  6. Pompa dan lampu dikendalikan website dalam MANUAL
-  7. LCD mati saat pompa AUTO menyala
-  8. LCD hidup kembali 1 detik setelah pompa mati
-  9. LCD tetap hidup pada mode MANUAL
- 10. AUTO tetap berjalan tanpa internet
- 11. Pengaman durasi pompa 30 detik
- 12. Relay diinisialisasi dalam kondisi OFF
+  5. AUTO: sensor hanya mengendalikan Relay 1 (pompa)
+  6. Relay 2 (lampu) tetap dikendalikan website
+  7. MANUAL: pompa dan lampu dikendalikan website
+  8. LCD selalu menampilkan sensor, mode, dan status relay
+  9. AUTO tetap berjalan tanpa internet
+ 10. Relay diinisialisasi dalam kondisi OFF
 */
 
 // ==========================================
@@ -118,9 +116,6 @@ String kondisiTanah = "MEMBACA";
 int thresholdOn = 30;
 int thresholdOff = 60;
 
-// Pengaman pompa
-bool pumpTimeoutLockout = false;
-
 unsigned long lastRead = 0;
 unsigned long lastSync = 0;
 unsigned long lastDisplay = 0;
@@ -131,8 +126,6 @@ unsigned long pumpStopped = 0;
 const unsigned long INTERVAL_SENSOR = 1000;
 const unsigned long INTERVAL_SYNC = 5000;
 const unsigned long INTERVAL_LCD = 1000;
-
-const unsigned long MAX_PUMP_RUNTIME = 30000;
 
 // ==========================================
 // 7. FILTER SENSOR
@@ -279,68 +272,30 @@ void lcdOn() {
 
 void updateLCD() {
 
-  if (!lcdActive) {
-    return;
-  }
+  if (!lcdActive) return;
 
   lcd.setCursor(0, 0);
   lcd.print("                ");
-
   lcd.setCursor(0, 0);
-  lcd.print("Tanah: ");
+  lcd.print("T:");
+  lcd.print(moisture);
+  lcd.print("% ");
   lcd.print(kondisiTanah);
 
   lcd.setCursor(0, 1);
   lcd.print("                ");
-
   lcd.setCursor(0, 1);
-  lcd.print(mode);
-  lcd.print(" P:");
-  lcd.print(pumpOn ? "ON" : "OFF");
-  lcd.print(" L:");
+  lcd.print(mode == "AUTO" ? "AUTO " : "MAN ");
+  lcd.print("P:");
+  lcd.print(pumpOn ? "ON " : "OFF");
+  lcd.print("L:");
   lcd.print(lampOn ? "ON" : "OFF");
 }
 
-// ==========================================
-// 14. KELOLA LCD BERDASARKAN MODE
-// ==========================================
-
 void kelolaLCD() {
-
-  // MANUAL: LCD selalu hidup
-
-  if (mode == "MANUAL") {
-
-    if (!lcdActive) {
-      lcdOn();
-      updateLCD();
-      lastDisplay = millis();
-    }
-
-    return;
-  }
-
-  // AUTO: LCD mati selama pompa menyala
-
-  if (mode == "AUTO" && pumpOn) {
-    lcdOff();
-    return;
-  }
-
-  // AUTO: LCD hidup kembali 1 detik
-  // setelah pompa berhenti.
-
-  if (mode == "AUTO" && !pumpOn && !lcdActive) {
-
-    if (
-      millis() - pumpStopped >= LCD_DELAY_AFTER_PUMP
-    ) {
-
-      lcdOn();
-      updateLCD();
-
-      lastDisplay = millis();
-    }
+  if (!lcdActive) {
+    lcdOn();
+    updateLCD();
   }
 }
 
@@ -508,14 +463,10 @@ void syncCloud() {
 
     if (mode == "AUTO") {
 
-      // Saat masuk AUTO, pompa dan lampu
-      // dimatikan terlebih dahulu.
-      // Setelah itu pompa dikendalikan sensor.
-
+      // Saat masuk AUTO, hentikan pompa manual.
+      // Selanjutnya Relay 1 diambil alih sensor.
+      // Relay 2 tetap mengikuti tombol website.
       setPump(false);
-      setLamp(false);
-
-      pumpTimeoutLockout = false;
     }
   }
 
@@ -526,31 +477,19 @@ void syncCloud() {
   Serial.print("lamp_on dari API: ");
   Serial.println(doc["lamp_on"] | false);
 
-  // ======================================
-  // MODE MANUAL
-  // ======================================
+  // Relay 2 tidak pernah dikendalikan sensor.
+  // Lampu mengikuti tombol website pada kedua mode.
+  bool perintahLampu = doc["lamp_on"] | false;
+  setLamp(perintahLampu);
 
+  // Relay 1 hanya mengikuti website saat MANUAL.
   if (mode == "MANUAL") {
-
     bool perintahPompa = doc["pump_on"] | false;
-    bool perintahLampu = doc["lamp_on"] | false;
-
     setPump(perintahPompa);
-    setLamp(perintahLampu);
   }
 
-  // ======================================
-  // MODE AUTO
-  // ======================================
-
-  else if (mode == "AUTO") {
-
-    // Lampu selalu OFF dalam mode AUTO.
-    setLamp(false);
-
-    // Pompa dikendalikan oleh sensor
-    // di bagian loop utama.
-  }
+  // Dalam AUTO, Relay 1 dikendalikan sensor
+  // oleh kontrolPompaOtomatis() di loop utama.
 
   Serial.print("MODE WEBSITE: ");
   Serial.println(mode);
@@ -604,75 +543,19 @@ void sendData() {
 
 void kontrolPompaOtomatis() {
 
-  if (mode != "AUTO") {
-    return;
-  }
+  if (mode != "AUTO") return;
 
-  // ======================================
-  // PENGAMAN DURASI POMPA
-  // ======================================
-
-  if (
-    pumpOn &&
-    millis() - pumpStarted >= MAX_PUMP_RUNTIME
-  ) {
-
-    setPump(false);
-
-    pumpTimeoutLockout = true;
-
-    Serial.println(
-      "PENGAMAN: POMPA BERHENTI SETELAH 30 DETIK"
-    );
-
-    Serial.println(
-      "Pompa menunggu tanah mencapai ambang OFF"
-    );
-  }
-
-  // ======================================
-  // BUKA PENGAMAN
-  // ======================================
-
-  // Setelah pompa timeout, sistem menunggu
-  // kelembapan mencapai batas OFF.
-
-  if (
-    pumpTimeoutLockout &&
-    moisture >= thresholdOff
-  ) {
-
-    pumpTimeoutLockout = false;
-
-    Serial.println(
-      "PENGAMAN POMPA DIBUKA KEMBALI"
-    );
-  }
-
-  // ======================================
-  // KENDALI BERDASARKAN KELEMBAPAN
-  // ======================================
-
-  if (pumpTimeoutLockout) {
-    return;
-  }
-
-  // Tanah kering: pompa ON
-
+  // Tanah kering: pompa ON.
   if (moisture <= thresholdOn) {
-
     setPump(true);
   }
-
-  // Tanah cukup basah: pompa OFF
-
+  // Tanah basah: pompa OFF.
   else if (moisture >= thresholdOff) {
-
     setPump(false);
   }
 
-  // Jika kelembapan berada di antara
-  // batas ON dan OFF, status pompa dipertahankan.
+  // Di antara dua batas, status pompa dipertahankan
+  // agar relay tidak berkedip akibat perubahan kecil sensor.
 }
 
 // ==========================================
@@ -691,11 +574,11 @@ void setup() {
   // menjadi OUTPUT untuk mengurangi risiko
   // relay aktif sesaat.
 
-  pinMode(RELAY_PUMP, OUTPUT);
-  pinMode(RELAY_LAMP, OUTPUT);
-
   digitalWrite(RELAY_PUMP, RELAY_OFF);
   digitalWrite(RELAY_LAMP, RELAY_OFF);
+
+  pinMode(RELAY_PUMP, OUTPUT);
+  pinMode(RELAY_LAMP, OUTPUT);
 
   pumpOn = false;
   lampOn = false;
@@ -817,10 +700,6 @@ void loop() {
     Serial.print("Mode: ");
     Serial.println(mode);
 
-    Serial.print("Pengaman pompa: ");
-    Serial.println(
-      pumpTimeoutLockout ? "AKTIF" : "NONAKTIF"
-    );
   }
 
   // ======================================
@@ -829,13 +708,8 @@ void loop() {
 
   kelolaLCD();
 
-  if (
-    lcdActive &&
-    millis() - lastDisplay >= INTERVAL_LCD
-  ) {
-
+  if (millis() - lastDisplay >= INTERVAL_LCD) {
     lastDisplay = millis();
-
     updateLCD();
   }
 
