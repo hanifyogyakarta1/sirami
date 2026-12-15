@@ -1,0 +1,6 @@
+"use client";
+import {useState} from "react";import {createClient} from "@/lib/supabase/client";
+export default function Login(){const s=createClient();const[email,setEmail]=useState("");const[pw,setPw]=useState("");const[msg,setMsg]=useState("");const[busy,setBusy]=useState(false);
+async function login(e:React.FormEvent){e.preventDefault();setBusy(true);const{error}=await s.auth.signInWithPassword({email,password:pw});if(error)setMsg(error.message);else location.href="/dashboard";setBusy(false)}
+async function signup(){setBusy(true);const{error}=await s.auth.signUp({email,password:pw});setMsg(error?.message||"Pendaftaran berhasil. Periksa email jika konfirmasi diaktifkan.");setBusy(false)}
+return <main className="auth"><section className="authbox"><div className="leaf">🌱</div><small>SMART GARDEN IoT</small><h1>SIRAMI</h1><p>Rawat tanaman lebih cerdas, dari mana saja.</p><form onSubmit={login}><label>Email</label><input type="email" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="nama@email.com"/><label>Password</label><input type="password" required minLength={6} value={pw} onChange={e=>setPw(e.target.value)} placeholder="Minimal 6 karakter"/><button disabled={busy}>Masuk</button></form><button className="secondary" onClick={signup} disabled={busy}>Buat akun baru</button>{msg&&<p className="notice">{msg}</p>}</section></main>}
