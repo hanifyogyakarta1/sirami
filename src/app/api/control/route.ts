@@ -43,9 +43,7 @@ export async function POST(req: Request) {
     const allowed = [
       "mode",
       "pump_on",
-      "lamp_on",
-      "threshold_on",
-      "threshold_off"
+      "lamp_on"
     ];
 
     if (!Object.keys(b).every(k => allowed.includes(k))) {
@@ -93,26 +91,6 @@ export async function POST(req: Request) {
     }
 
     // ======================================
-    // 5. VALIDASI BATAS KELEMBAPAN
-    // ======================================
-
-    for (const k of ["threshold_on", "threshold_off"]) {
-      if (
-        b[k] !== undefined &&
-        (
-          !Number.isInteger(b[k]) ||
-          b[k] < 0 ||
-          b[k] > 100
-        )
-      ) {
-        return NextResponse.json(
-          { error: "Ambang harus bilangan bulat 0-100" },
-          { status: 400 }
-        );
-      }
-    }
-
-    // ======================================
     // 6. SIMPAN KE SUPABASE
     // ======================================
 
@@ -141,24 +119,6 @@ export async function POST(req: Request) {
       device_id: "sirami-01",
       updated_at: new Date().toISOString()
     };
-
-    // Pastikan batas ON lebih kecil daripada OFF.
-    const finalOn =
-      b.threshold_on !== undefined
-        ? b.threshold_on
-        : old?.threshold_on ?? 30;
-
-    const finalOff =
-      b.threshold_off !== undefined
-        ? b.threshold_off
-        : old?.threshold_off ?? 60;
-
-    if (finalOn >= finalOff) {
-      return NextResponse.json(
-        { error: "Ambang ON harus lebih kecil dari OFF" },
-        { status: 400 }
-      );
-    }
 
     // ======================================
     // 7. PERPINDAHAN MODE

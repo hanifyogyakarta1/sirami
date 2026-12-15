@@ -22,8 +22,6 @@ type S = {
   lamp_on: boolean;
   updated_at: string | null;
   online: boolean;
-  threshold_on: number;
-  threshold_off: number;
 };
 
 const init: S = {
@@ -33,9 +31,7 @@ const init: S = {
   pump_on: false,
   lamp_on: false,
   updated_at: null,
-  online: false,
-  threshold_on: 30,
-  threshold_off: 60
+  online: false
 };
 
 export default function Dashboard() {
@@ -162,15 +158,6 @@ export default function Dashboard() {
         timeStyle: "short"
       })
     : "Belum ada data";
-
-  const thresholdValid =
-    Number.isFinite(s.threshold_on) &&
-    Number.isFinite(s.threshold_off) &&
-    s.threshold_on >= 0 &&
-    s.threshold_on <= 100 &&
-    s.threshold_off >= 0 &&
-    s.threshold_off <= 100 &&
-    s.threshold_on < s.threshold_off;
 
   // ======================================
   // TAMPILAN DASHBOARD
@@ -305,9 +292,9 @@ export default function Dashboard() {
 
                   {moisture == null
                     ? "Menunggu data sensor"
-                    : moisture < s.threshold_on
+                    : moisture <= 30
                     ? "Tanah sedang kering"
-                    : moisture >= s.threshold_off
+                    : moisture >= 60
                     ? "Kelembapan terjaga"
                     : "Kondisi kelembapan stabil"}
 
@@ -509,117 +496,6 @@ export default function Dashboard() {
                 : "Kamu memegang kendali. Aktifkan atau matikan perangkat secara manual."}
 
             </div>
-
-            {/* PENGATURAN KELEMBAPAN */}
-
-            <div className="threshold-head">
-
-              <span className="section-index">
-                02 / PENGATURAN KELEMBAPAN
-              </span>
-
-              <span className="threshold-hint">
-                AUTO IRRIGATION
-              </span>
-
-            </div>
-
-            <div className="threshold-fields">
-
-              {/* BATAS POMPA MENYALA */}
-
-              <label>
-
-                <span>
-                  POMPA MENYALA JIKA KELEMBAPAN ≤
-                </span>
-
-                <div className="input-wrap">
-
-                  <input
-                    type="number"
-                    min="0"
-                    max="100"
-                    value={s.threshold_on}
-                    onChange={e =>
-                      setS({
-                        ...s,
-                        threshold_on:
-                          e.target.value === ""
-                            ? 0
-                            : Number(e.target.value)
-                      })
-                    }
-                  />
-
-                  <b>%</b>
-
-                </div>
-
-              </label>
-
-              {/* BATAS POMPA MATI */}
-
-              <label>
-
-                <span>
-                  POMPA MATI JIKA KELEMBAPAN ≥
-                </span>
-
-                <div className="input-wrap">
-
-                  <input
-                    type="number"
-                    min="0"
-                    max="100"
-                    value={s.threshold_off}
-                    onChange={e =>
-                      setS({
-                        ...s,
-                        threshold_off:
-                          e.target.value === ""
-                            ? 0
-                            : Number(e.target.value)
-                      })
-                    }
-                  />
-
-                  <b>%</b>
-
-                </div>
-
-              </label>
-
-            </div>
-
-            <button
-              className="save-btn"
-              disabled={busy || !thresholdValid}
-              onClick={() =>
-                cmd({
-                  threshold_on: s.threshold_on,
-                  threshold_off: s.threshold_off
-                })
-              }
-            >
-
-              {busy
-                ? "MENYIMPAN..."
-                : "SIMPAN PENGATURAN"}
-
-              <span>↗</span>
-
-            </button>
-
-            {!thresholdValid && (
-              <div className="feedback error-feedback">
-                Periksa kembali nilai batas kelembapan.
-                Batas ON harus lebih kecil daripada batas OFF,
-                dan keduanya harus berada di antara 0–100%.
-              </div>
-            )}
-
-          </article>
 
           {/* ==================================
               KONTROL PERANGKAT
