@@ -21,16 +21,17 @@
   SCL -> GPIO 22
 
   FITUR:
-  1. Mode AUTO dan MANUAL dari website
+  1. Mode SENSOR (di database: AUTO) dan MANUAL dari website
   2. Sensor dibaca pada kedua mode
-  3. Data sensor dikirim ke website
-  4. AUTO mengendalikan pompa berdasarkan sensor
-  5. AUTO: sensor hanya mengendalikan Relay 1 (pompa)
-  6. Relay 2 (lampu) tetap dikendalikan website
-  7. MANUAL: pompa dan lampu dikendalikan website
-  8. LCD selalu menampilkan sensor, mode, dan status relay
-  9. AUTO tetap berjalan tanpa internet
- 10. Relay diinisialisasi dalam kondisi OFF
+  3. Data sensor + status relay nyata dikirim ke website
+  4. SENSOR: Relay 1 (pompa) otomatis dari sensor
+  5. Relay 2 (lampu) selalu dikendalikan website
+  6. MANUAL: pompa dan lampu dikendalikan website
+  7. LCD MATI selama pompa (Relay 1) menyala, supaya LCD
+     tidak terganggu noise/arus ground dari pompa.
+     LCD dinyalakan + di-init ulang setelah pompa mati.
+  8. Mode SENSOR tetap berjalan tanpa internet
+  9. Relay diinisialisasi dalam kondisi OFF
 */
 
 // ==========================================
@@ -69,7 +70,8 @@ LiquidCrystal_I2C lcd(LCD_ADDRESS, 16, 2);
 
 bool lcdActive = false;
 
-const unsigned long LCD_DELAY_AFTER_PUMP = 1000;
+// Jeda setelah pompa mati sebelum LCD dinyalakan lagi (noise mereda).
+const unsigned long LCD_DELAY_AFTER_PUMP = 1500;
 
 // ==========================================
 // 4. PIN HARDWARE
@@ -124,7 +126,7 @@ unsigned long pumpStarted = 0;
 unsigned long pumpStopped = 0;
 
 const unsigned long INTERVAL_SENSOR = 1000;
-const unsigned long INTERVAL_SYNC = 5000;
+const unsigned long INTERVAL_SYNC = 3000;
 const unsigned long INTERVAL_LCD = 1000;
 
 // ==========================================
@@ -182,6 +184,9 @@ String bacaKondisiTanah(int nilai) {
   }
 }
 
+// Prototype (didefinisikan di bagian 12)
+void lcdOff();
+
 // ==========================================
 // 10. KONTROL RELAY POMPA
 // ==========================================
@@ -190,6 +195,13 @@ void setPump(bool on) {
 
   if (on == pumpOn) {
     return;
+  }
+
+  // PENTING: matikan LCD LEBIH DULU, baru relay pompa dinyalakan.
+  // Dengan begitu tidak ada transaksi I2C saat lonjakan arus pompa.
+  if (on) {
+    lcdOff();
+    delay(100);
   }
 
   // Ubah output relay
@@ -242,6 +254,8 @@ void lcdOff() {
     return;
   }
 
+  // Setelah ini TIDAK ada lagi data yang dikirim ke LCD
+  // (lcdActive = false) sampai pompa mati.
   lcd.noBacklight();
   lcd.noDisplay();
 
@@ -255,6 +269,10 @@ void lcdOn() {
   if (lcdActive) {
     return;
   }
+
+  // Reset bus I2C dan inisialisasi ulang LCD, karena noise
+  // saat pompa menyala bisa membuat LCD "hang" atau tampil kacau.
+  Wire.begin(21, 22);
 
   lcd.init();
   lcd.backlight();
@@ -285,15 +303,27 @@ void updateLCD() {
   lcd.setCursor(0, 1);
   lcd.print("                ");
   lcd.setCursor(0, 1);
-  lcd.print(mode == "AUTO" ? "AUTO " : "MAN ");
+  lcd.print(mode == "AUTO" ? "SENS " : "MAN  ");
   lcd.print("P:");
   lcd.print(pumpOn ? "ON " : "OFF");
   lcd.print("L:");
   lcd.print(lampOn ? "ON" : "OFF");
 }
 
+// Aturan LCD:
+//  - Pompa (Relay 1) NYALA  -> LCD dimatikan
+//  - Pompa MATI + jeda      -> LCD dinyalakan lagi
 void kelolaLCD() {
-  if (!lcdActive) {
+
+  if (pumpOn) {
+    lcdOff();      // aman dipanggil berulang
+    return;
+  }
+
+  if (
+    !lcdActive &&
+    millis() - pumpStopped >= LCD_DELAY_AFTER_PUMP
+  ) {
     lcdOn();
     updateLCD();
   }
@@ -509,11 +539,15 @@ void sendData() {
 
   StaticJsonDocument<192> doc;
 
-  // Hanya mengirim data sensor.
-  // Tidak mengirim status relay.
+  // Mengirim data sensor dan status relay nyata.
+  // Perintah (mode/pompa/lampu) tetap hanya dari website.
 
   doc["soil_adc"] = soilAdc;
   doc["moisture_percent"] = moisture;
+
+  // Status relay yang benar-benar menyala (untuk dashboard).
+  doc["pump_active"] = pumpOn;
+  doc["lamp_active"] = lampOn;
 
   String payload;
 
@@ -570,15 +604,14 @@ void setup() {
   // INISIALISASI RELAY
   // ======================================
 
-  // Atur level OFF sebelum mengubah pin
-  // menjadi OUTPUT untuk mengurangi risiko
-  // relay aktif sesaat.
-
-  digitalWrite(RELAY_PUMP, RELAY_OFF);
-  digitalWrite(RELAY_LAMP, RELAY_OFF);
+  // Relay active LOW: HIGH = OFF. Segera set OFF
+  // setelah pin dijadikan OUTPUT.
 
   pinMode(RELAY_PUMP, OUTPUT);
+  digitalWrite(RELAY_PUMP, RELAY_OFF);
+
   pinMode(RELAY_LAMP, OUTPUT);
+  digitalWrite(RELAY_LAMP, RELAY_OFF);
 
   pumpOn = false;
   lampOn = false;
@@ -703,12 +736,12 @@ void loop() {
   }
 
   // ======================================
-  // D. KELOLA LCD
+  // D. KELOLA LCD (mati saat pompa nyala)
   // ======================================
 
   kelolaLCD();
 
-  if (millis() - lastDisplay >= INTERVAL_LCD) {
+  if (lcdActive && millis() - lastDisplay >= INTERVAL_LCD) {
     lastDisplay = millis();
     updateLCD();
   }

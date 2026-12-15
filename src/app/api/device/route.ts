@@ -2,6 +2,8 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
+export const dynamic = "force-dynamic";
+
 function db() {
   return createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -84,15 +86,21 @@ export async function POST(r: Request) {
       );
     }
 
+    // Status relay nyata (opsional). Hanya untuk ditampilkan di dashboard.
+    const telemetry: Record<string, unknown> = {
+      soil_adc: soilAdc,
+      moisture_percent: moisture,
+      updated_at: new Date().toISOString()
+    };
+
+    if (typeof b.pump_active === "boolean") telemetry.pump_active = b.pump_active;
+    if (typeof b.lamp_active === "boolean") telemetry.lamp_active = b.lamp_active;
+
     // PENTING: gunakan UPDATE, bukan UPSERT.
     // Telemetri tidak boleh menimpa mode atau perintah relay.
     const { data: updated, error } = await db()
       .from("device_state")
-      .update({
-        soil_adc: soilAdc,
-        moisture_percent: moisture,
-        updated_at: new Date().toISOString()
-      })
+      .update(telemetry)
       .eq("device_id", "sirami-01")
       .select("device_id")
       .maybeSingle();

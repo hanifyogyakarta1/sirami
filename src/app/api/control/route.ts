@@ -30,7 +30,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const allowed = ["mode", "pump_on", "lamp_on"];
+    const allowed = ["mode", "pump_on", "lamp_on", "threshold_on", "threshold_off"];
 
     if (
       Object.keys(b).length === 0 ||
@@ -61,6 +61,18 @@ export async function POST(req: Request) {
       }
     }
 
+    for (const k of ["threshold_on", "threshold_off"]) {
+      if (
+        b[k] !== undefined &&
+        (!Number.isInteger(b[k]) || b[k] < 0 || b[k] > 100)
+      ) {
+        return NextResponse.json(
+          { error: `${k} harus bilangan bulat 0-100` },
+          { status: 400 }
+        );
+      }
+    }
+
     // 3. KONEKSI DATABASE ADMIN
     const db = adminClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -70,7 +82,7 @@ export async function POST(req: Request) {
     // 4. BACA MODE SAAT INI
     const { data: current, error: readError } = await db
       .from("device_state")
-      .select("mode")
+      .select("mode, threshold_on, threshold_off")
       .eq("device_id", "sirami-01")
       .maybeSingle();
 
@@ -82,14 +94,30 @@ export async function POST(req: Request) {
     }
 
     // 5. SIAPKAN PERUBAHAN SAJA
+    // updated_at sengaja TIDAK diubah di sini. Kolom itu hanya diisi ESP32,
+    // supaya status DEVICE ONLINE benar-benar berarti perangkat mengirim data.
     const patch: {
       mode?: string;
       pump_on?: boolean;
       lamp_on?: boolean;
-      updated_at: string;
-    } = {
-      updated_at: new Date().toISOString()
-    };
+      threshold_on?: number;
+      threshold_off?: number;
+    } = {};
+
+    if (b.threshold_on !== undefined || b.threshold_off !== undefined) {
+      const on = b.threshold_on ?? current?.threshold_on ?? 30;
+      const off = b.threshold_off ?? current?.threshold_off ?? 60;
+
+      if (on >= off) {
+        return NextResponse.json(
+          { error: "Batas pompa ON harus lebih kecil dari batas pompa OFF" },
+          { status: 400 }
+        );
+      }
+
+      patch.threshold_on = on;
+      patch.threshold_off = off;
+    }
 
     if (b.mode !== undefined) {
       patch.mode = b.mode;
@@ -117,11 +145,15 @@ export async function POST(req: Request) {
     }
 
     // 7. PERBARUI KOLOM YANG DIPERINTAHKAN SAJA
+    if (Object.keys(patch).length === 0) {
+      return NextResponse.json({ ok: true, message: "Tidak ada perubahan" });
+    }
+
     const { data, error } = await db
       .from("device_state")
       .update(patch)
       .eq("device_id", "sirami-01")
-      .select("device_id, mode, pump_on, lamp_on")
+      .select("device_id, mode, pump_on, lamp_on, threshold_on, threshold_off")
       .maybeSingle();
 
     if (error) {
